@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>躲避方块小游戏</title>
+  <style>
+    :root { --bg:#0b1020; --panel:rgba(255,255,255,.08); --border:rgba(255,255,255,.12); --accent:#4c7dff; --danger:#ff4b4b; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; background:var(--bg); color:#e7ecff; }
+    .wrap { max-width: 960px; margin: 22px auto; padding: 0 16px; }
+
+    /* 顶部 HUD（游戏中显示） */
+    #hud { display:none; }
+    .bar { display:flex; gap:12px; align-items:center; justify-content:space-between; margin-bottom:12px; }
+    .hud { display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+    .pill { background: var(--panel); border:1px solid var(--border); padding:8px 12px; border-radius:999px; }
+    button { background:var(--accent); color:white; border:0; padding:10px 14px; border-radius:12px; cursor:pointer; font-weight:700; }
+    button.secondary { background: rgba(255,255,255,.10); border:1px solid var(--border); }
+    button:active { transform: translateY(1px); }
+
+    /* 画布 */
+    canvas {
+      width:100%;
+      height: 520px;
+      background: radial-gradient(1200px 500px at 50% 0%, #15234f 0%, #0b1020 60%, #070a14 100%);
+      border:1px solid rgba(255,255,255,.14);
+      border-radius:16px;
+      display:block;
+    }
+    .tip { opacity:.85; margin-top:10px; line-height:1.6; }
+    kbd { background: var(--panel); border:1px solid var(--border); padding:2px 6px; border-radius:6px; }
+
+    /* 主页（Start Screen）覆盖层 */
+    #home {
+      position: fixed;
+      inset: 0;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      padding: 24px;
+      background: radial-gradient(1200px 600px at 50% 0%, rgba(76,125,255,.20) 0%, rgba(11,16,32,.92) 55%, rgba(7,10,20,.98) 100%);
+      backdrop-filter: blur(6px);
+    }
+    .card {
+      width: min(760px, 100%);
+      background: rgba(255,255,255,.06);
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 22px;
+      padding: 22px;
+      box-shadow: 0 24px 80px rgba(0,0,0,.35);
+    }
+    .title { font-size: 28px; font-weight: 900; margin: 0 0 8px; letter-spacing: .5px; }
+    .sub { opacity:.85; margin: 0 0 16px; line-height:1.7; }
+    .grid { display:grid; grid-template-columns: 1.2fr .8fr; gap: 14px; }
+    @media (max-width: 760px){ .grid { grid-template-columns: 1fr; } }
+    .panel { background: rgba(0,0,0,.25); border:1px solid rgba(255,255,255,.10); border-radius: 18px; padding: 14px; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top: 14px; }
+    .label { font-weight: 800; margin-bottom: 8px; }
+    .small { opacity:.8; font-size: 14px; line-height:1.6; }
+    select {
+      background: rgba(255,255,255,.10);
+      border: 1px solid rgba(255,255,255,.14);
+      color: #e7ecff;
+      padding: 10px 12px;
+      border-radius: 12px;
+      outline: none;
+      font-weight: 700;
+    }
+    .stat { display:flex; justify-content:space-between; padding:10px 12px; border-radius:14px; background: rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.10); margin-top: 10px; }
+  </style>
+</head>
+
+<body>
+  <!-- 主页覆盖层 -->
+  <div id="home">
+    <div class="card">
+      <h1 class="title">躲避方块（岳向荣真帅）</h1>
+      <h2 class="sub">zjg ljy</h2>
+      <p class="sub">控制蓝色方块躲开红色敌人，活得越久分数越高。点击下面的“开始游戏”进入。</p>
+
+      <div class="grid">
+        <div class="panel">
+          <div class="label">玩法说明</div>
+          <div class="small">
+            操作：<kbd>方向键</kbd> 或 <kbd>WASD</kbd> 移动；<kbd>空格</kbd> 暂停/继续。<br/>
+            难度：时间越久敌人越多越快。<br/>
+            目标：刷新最高分！
+          </div>
+
+          <div class="row">
+            <button id="btnEnter">开始游戏</button>
+            <button class="secondary" id="btnHow">操作说明</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="label">设置</div>
+          <div class="small">选择难度倍率（越高越难）。</div>
+          <div class="row">
+            <span class="small">难度倍率</span>
+            <select id="selBaseDiff">
+              <option value="0.8">0.8（简单）</option>
+              <option value="1.0" selected>1.0（标准）</option>
+              <option value="1.2">1.2（困难）</option>
+              <option value="1.4">1.4（地狱）</option>
+            </select>
+          </div>
+          <div class="stat"><span>最高分</span><span id="bestHome">0</span></div>
+          <div class="stat"><span>提示</span><span>双击打开即可玩</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <!-- 游戏 HUD（只有进入游戏后显示） -->
+    <div id="hud">
+      <div class="bar">
+        <div class="hud">
+          <div class="pill">分数：<span id="score">0</span></div>
+          <div class="pill">最高：<span id="best">0</span></div>
+          <div class="pill">难度：<span id="diff">1.0</span>x</div>
+        </div>
+        <div class="hud">
+          <button id="btnRestart">重新开始</button>
+          <button class="secondary" id="btnPause">暂停</button>
+          <button class="secondary" id="btnBack">返回主页</button>
+        </div>
+      </div>
+    </div>
+
+    <canvas id="game"></canvas>
+    <div class="tip">游戏内：<kbd>空格</kbd> 暂停/继续。结束后可点“返回主页”。</div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  const home = document.getElementById('home');
+  const hud = document.getElementById('hud');
+
+  const elScore = document.getElementById('score');
+  const elBest  = document.getElementById('best');
+  const elDiff  = document.getElementById('diff');
+  const elBestHome = document.getElementById('bestHome');
+
+  const btnEnter = document.getElementById('btnEnter');
+  const btnHow = document.getElementById('btnHow');
+  const btnRestart = document.getElementById('btnRestart');
+  const btnPause = document.getElementById('btnPause');
+  const btnBack = document.getElementById('btnBack');
+  const selBaseDiff = document.getElementById('selBaseDiff');
+
+  // 清晰度适配
+  function fitCanvas() {
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    const cssW = canvas.clientWidth;
+    const cssH = canvas.clientHeight;
+    canvas.width  = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', () => {
+    fitCanvas();
+    // 仅重绘（不改变游戏状态）
+    draw();
+  });
+
+  // 存最高分
+  const bestKey = 'dodge_best_v2';
+  let best = Number(localStorage.getItem(bestKey) || 0);
+  elBest.textContent = best.toFixed(0);
+  elBestHome.textContent = best.toFixed(0);
+
+  // 输入
+  const keys = new Set();
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (['arrowup','arrowdown','arrowleft','arrowright','w','a','s','d',' '].includes(k)) e.preventDefault();
+    keys.add(k);
+    if (k === ' ') togglePause();
+  }, { passive:false });
+  window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+
+  const rand = (a,b)=>Math.random()*(b-a)+a;
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+  // 游戏状态
+  let running = false;
+  let paused = false;
+  let lastT = 0;
+
+  // 对象
+let player, enemies, score, diff, spawnTimer, baseDiff;
+let lastSpecialSpawn = 0; // 上次触发的1000阶段
+
+  function showHome() {
+    running = false;
+    paused = false;
+    home.style.display = 'flex';
+    hud.style.display = 'none';
+    btnPause.textContent = '暂停';
+    fitCanvas();
+    draw();
+    drawOverlay('主页中\n点“开始游戏”进入');
+  }
+
+  function showGameUI() {
+    home.style.display = 'none';
+    hud.style.display = 'block';
+  }
+
+  function reset() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+lastSpecialSpawn = 0;
+
+    score = 0;
+    baseDiff = Number(selBaseDiff.value || 1.0);
+
+    player = { x: w/2, y: h/2, r: 14, speed: 280 };
+    enemies = [];
+    diff = baseDiff;
+    spawnTimer = 0;
+
+    elScore.textContent = '0';
+    elDiff.textContent = diff.toFixed(1);
+
+    for (let i=0;i<4;i++) spawnEnemy();
+  }
+function spawnSpecialEnemy() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+
+    const edge = Math.floor(Math.random() * 4);
+    let x, y;
+
+    if (edge===0) { x=Math.random()*w; y=-30; }
+    if (edge===1) { x=w+30; y=Math.random()*h; }
+    if (edge===2) { x=Math.random()*w; y=h+30; }
+    if (edge===3) { x=-30; y=Math.random()*h; }
+
+    const angle = Math.atan2(player.y - y, player.x - x);
+    const speed = 150 * diff;
+
+    enemies.push({
+        x, y,
+        r: 30, // 两倍大小
+        vx: Math.cos(angle)*speed,
+        vy: Math.sin(angle)*speed,
+        special: true
+    });
+}
+
+  function spawnEnemy() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    const edge = Math.floor(rand(0,4));
+    let x,y;
+    if (edge===0) { x=rand(0,w); y=-20; }
+    if (edge===1) { x=w+20; y=rand(0,h); }
+    if (edge===2) { x=rand(0,w); y=h+20; }
+    if (edge===3) { x=-20; y=rand(0,h); }
+
+    const angle = Math.atan2(player.y - y, player.x - x) + rand(-0.45, 0.45);
+    const speed = rand(120, 220) * diff;
+
+    enemies.push({
+      x, y,
+      r: rand(10, 18),
+      vx: Math.cos(angle)*speed,
+      vy: Math.sin(angle)*speed
+    });
+  }
+
+  function start() {
+    fitCanvas();
+    reset();
+    running = true;
+    paused = false;
+    showGameUI();
+    btnPause.textContent = '暂停';
+    lastT = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function togglePause() {
+    if (!running) return;
+    paused = !paused;
+    btnPause.textContent = paused ? '继续' : '暂停';
+    if (!paused) {
+      lastT = performance.now();
+      requestAnimationFrame(loop);
+    } else {
+      draw();
+      drawOverlay('已暂停\n按 空格 或 点继续');
+    }
+  }
+
+  function gameOver() {
+    running = false;
+    paused = false;
+
+    if (score > best) {
+      best = score;
+      localStorage.setItem(bestKey, String(best));
+      elBest.textContent = best.toFixed(0);
+      elBestHome.textContent = best.toFixed(0);
+    }
+
+    draw();
+    drawOverlay(`游戏结束\n分数：${score.toFixed(0)}\n点“重新开始”或“返回主页”`);
+  }
+
+  function update(dt) {
+    // 难度随时间上涨（叠加你在主页选的倍率）
+    diff = baseDiff * (1.0 + score / 900);
+    elDiff.textContent = diff.toFixed(1);
+
+
+    // 移动
+    let ax = 0, ay = 0;
+    if (keys.has('arrowleft') || keys.has('a')) ax -= 1;
+    if (keys.has('arrowright')|| keys.has('d')) ax += 1;
+    if (keys.has('arrowup')   || keys.has('w')) ay -= 1;
+    if (keys.has('arrowdown') || keys.has('s')) ay += 1;
+
+    const len = Math.hypot(ax, ay) || 1;
+    ax /= len; ay /= len;
+
+    player.x += ax * player.speed * dt;
+    player.y += ay * player.speed * dt;
+
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    player.x = clamp(player.x, player.r, w - player.r);
+    player.y = clamp(player.y, player.r, h - player.r);
+
+    // 敌人
+    for (const e of enemies) {
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+
+      // 更高难度稍微追踪
+      const ang = Math.atan2(player.y - e.y, player.x - e.x);
+      const turn = 0.6 * (diff-1) * dt;
+      const cur = Math.atan2(e.vy, e.vx);
+      let da = ang - cur;
+      while (da > Math.PI) da -= Math.PI*2;
+      while (da < -Math.PI) da += Math.PI*2;
+
+      const newAng = cur + clamp(da, -turn, turn);
+      const sp = Math.hypot(e.vx, e.vy);
+      e.vx = Math.cos(newAng) * sp;
+      e.vy = Math.sin(newAng) * sp;
+    }
+
+    // 生成敌人
+    spawnTimer += dt;
+    const spawnEvery = Math.max(0.42, 1.10 - (diff-1)*0.18);
+    if (spawnTimer >= spawnEvery) {
+      spawnTimer = 0;
+      spawnEnemy();
+      if (diff > 1.8 && enemies.length < 18) spawnEnemy();
+    }
+
+    // 分数
+    score += dt * 120;
+    elScore.textContent = score.toFixed(0);
+    // 每1000分生成一个绿色大球
+let currentStage = Math.floor(score / 1000);
+
+if (currentStage > lastSpecialSpawn) {
+    spawnSpecialEnemy();
+    lastSpecialSpawn = currentStage;
+}
+
+
+    // 碰撞
+    for (const e of enemies) {
+      const d = Math.hypot(player.x - e.x, player.y - e.y);
+      if (d < player.r + e.r) { gameOver(); break; }
+    }
+
+    // 清理
+    for (let i=enemies.length-1; i>=0; i--) {
+      const e = enemies[i];
+      if (e.x < -220 || e.x > w+220 || e.y < -220 || e.y > h+220) enemies.splice(i,1);
+    }
+  }
+
+  function draw() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+
+    ctx.clearRect(0,0,w,h);
+
+    // 网格
+    ctx.globalAlpha = 0.15;
+    ctx.beginPath();
+    for (let x=0;x<w;x+=40){ ctx.moveTo(x,0); ctx.lineTo(x,h); }
+    for (let y=0;y<h;y+=40){ ctx.moveTo(0,y); ctx.lineTo(w,y); }
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // 敌人
+    for (const e of enemies || []) {
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r, 0, Math.PI*2);
+      ctx.fillStyle = e.special ? '#00ff66' : '#ff4b4b';
+      ctx.fill();
+
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r*1.9, 0, Math.PI*2);
+      ctx.fillStyle = e.special ? '#00ff66' : '#ff4b4b';
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // 玩家
+    if (player) {
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.r, 0, Math.PI*2);
+      ctx.fillStyle = '#4c7dff';
+      ctx.fill();
+
+      ctx.globalAlpha = 0.30;
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.r*2.1, 0, Math.PI*2);
+      ctx.fillStyle = '#4c7dff';
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // 角落提示
+    ctx.font = '14px system-ui, -apple-system, Segoe UI, Roboto, Arial';
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.fillText('空格：暂停/继续', 14, h - 16);
+  }
+
+  function drawOverlay(text) {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,.55)';
+    ctx.fillRect(0,0,w,h);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 28px system-ui, -apple-system, Segoe UI, Roboto, Arial';
+
+    const lines = String(text).split('\n');
+    const lineH = 38;
+    const startY = h/2 - (lines.length-1)*lineH/2;
+    lines.forEach((ln, i) => ctx.fillText(ln, w/2, startY + i*lineH));
+    ctx.restore();
+  }
+
+  function loop(t) {
+    if (!running || paused) return;
+    const dt = Math.min(0.033, (t - lastT)/1000);
+    lastT = t;
+
+    update(dt);
+    if (running) {
+      draw();
+      requestAnimationFrame(loop);
+    }
+  }
+
+  // 事件
+  btnEnter.addEventListener('click', start);
+  btnRestart.addEventListener('click', start);
+  btnPause.addEventListener('click', togglePause);
+  btnBack.addEventListener('click', showHome);
+
+  btnHow.addEventListener('click', () => {
+    alert('操作：方向键 / WASD 移动；空格暂停/继续。\n目标：躲避红色敌人，活得越久分数越高。');
+  });
+
+  // 初始
+  fitCanvas();
+  showHome();
+})();
+</script>
+</body>
+</html>
